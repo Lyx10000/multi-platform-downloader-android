@@ -131,7 +131,16 @@ internal fun HomeScreen(
                 }
             } else {
                 item {
-                    CreatorSearchContent(creatorState, creatorViewModel, onShowCreators)
+                    CreatorSearchContent(
+                        state = creatorState,
+                        viewModel = creatorViewModel,
+                        onPaste = {
+                            val clipboard = context.getSystemService(ClipboardManager::class.java)
+                            clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                                ?.let(creatorViewModel::setQuery)
+                        },
+                        onShowTasks = onShowCreators,
+                    )
                 }
             }
             item {

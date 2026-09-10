@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,6 +42,7 @@ import com.local.multiplatformdownloader.platform.common.PlatformCredentialState
 internal fun CreatorSearchContent(
     state: CreatorLibraryUiState,
     viewModel: CreatorLibraryViewModel,
+    onPaste: () -> Unit,
     onShowTasks: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -69,15 +72,22 @@ internal fun CreatorSearchContent(
                 }
             },
         )
-        Button(
-            onClick = viewModel::findCreator,
-            enabled = state.query.isNotBlank() && !state.isLoading,
-        ) {
-            if (state.isLoading) {
-                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FilledTonalButton(onClick = onPaste) {
+                Icon(Icons.Default.ContentPaste, contentDescription = null)
                 Spacer(Modifier.size(8.dp))
+                Text("粘贴")
             }
-            Text(if (state.isLoading) "正在查找" else "查找作者")
+            Button(
+                onClick = viewModel::findCreator,
+                enabled = state.query.isNotBlank() && !state.isLoading,
+            ) {
+                if (state.isLoading) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.size(8.dp))
+                }
+                Text(if (state.isLoading) "正在查找" else "查找作者")
+            }
         }
         if (state.error.isNotBlank()) {
             Text(state.error, color = MaterialTheme.colorScheme.error)
