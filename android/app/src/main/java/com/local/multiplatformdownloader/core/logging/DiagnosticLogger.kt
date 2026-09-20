@@ -87,7 +87,11 @@ class DiagnosticLogger @Inject constructor(
         })
     }
 
-    fun listFiles(): List<File> = root.listFiles()?.sortedByDescending(File::lastModified).orEmpty()
+    fun listFiles(): List<File> = root.listFiles()
+        ?.map { file -> file to file.lastModified() }
+        ?.sortedByDescending { (_, modifiedAt) -> modifiedAt }
+        ?.map { (file, _) -> file }
+        .orEmpty()
 
     fun readRecent(maxChars: Int = 256_000): String {
         val files = listFiles()
@@ -154,7 +158,7 @@ class DiagnosticLogger @Inject constructor(
     }
 
     private fun trimOldLogs() {
-        val files = listFiles().sortedByDescending(File::lastModified)
+        val files = listFiles()
         val cutoff = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
         var total = 0L
         files.forEach { file ->

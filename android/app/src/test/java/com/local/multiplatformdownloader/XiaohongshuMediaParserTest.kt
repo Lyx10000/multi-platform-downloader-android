@@ -39,6 +39,37 @@ class XiaohongshuMediaParserTest {
     }
 
     @Test
+    fun `extracts raw state without decoding entities inside json strings`() {
+        val page = """
+            <script>window.__INITIAL_STATE__={"note":{"html":"&quot;quoted&quot;"}};</script>
+        """.trimIndent()
+
+        val state = XiaohongshuMediaParser.extractInitialState(page)!!
+
+        assertEquals("&quot;quoted&quot;", state.getJSONObject("note").getString("html"))
+    }
+
+    @Test
+    fun `extracts requested note fragment when unrelated page state is malformed`() {
+        val noteId = "6a9e9cca000000002802e610"
+        val page = """
+            <script>window.__INITIAL_STATE__={
+              "note":{"noteDetailMap":{"$noteId":{"note":{
+                "noteId":"$noteId","title":"目标笔记",
+                "imageList":[{"urlDefault":"https://sns-img-qc.xhscdn.com/image.jpg"}]
+              }}}},
+              "unrelated":{"broken":undefined
+            };</script>
+        """.trimIndent()
+
+        assertNull(XiaohongshuMediaParser.extractInitialState(page))
+        val match = XiaohongshuMediaParser.findTargetNoteInPage(page, noteId)
+
+        assertEquals("目标笔记", match?.note?.optString("title"))
+        assertEquals("page_note_fragment", match?.strategy)
+    }
+
+    @Test
     fun `binds only requested note`() {
         val state = JSONObject(
             """

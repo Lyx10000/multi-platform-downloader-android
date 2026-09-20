@@ -76,7 +76,13 @@ internal object XiaohongshuMediaParser {
     }.orEmpty()
 
     fun extractInitialState(pageHtml: String): JSONObject? {
-        val text = decodeHtmlEntities(pageHtml)
+        extractInitialStateFromText(pageHtml)?.let { return it }
+        val decoded = decodeHtmlEntities(pageHtml)
+        if (decoded != pageHtml) extractInitialStateFromText(decoded)?.let { return it }
+        return null
+    }
+
+    private fun extractInitialStateFromText(text: String): JSONObject? {
         for (marker in listOf("window.__INITIAL_STATE__", "__INITIAL_STATE__")) {
             var searchFrom = 0
             while (searchFrom < text.length) {
@@ -89,6 +95,42 @@ internal object XiaohongshuMediaParser {
                     runCatching { JSONObject(replaceUndefined(payload)) }.getOrNull()?.let { return it }
                 }
                 searchFrom = markerIndex + marker.length
+            }
+        }
+        return null
+    }
+
+    fun findTargetNoteInPage(pageHtml: String, targetNoteId: String): TargetNoteMatch? {
+        if (targetNoteId.isBlank()) return null
+        val texts = buildList {
+            add(pageHtml)
+            decodeHtmlEntities(pageHtml).takeIf { it != pageHtml }?.let(::add)
+        }
+        val noteIdPattern = Regex(
+            "\\\"(?:noteId|note_id)\\\"\\s*:\\s*\\\"${Regex.escape(targetNoteId)}\\\"",
+        )
+        texts.forEach { text ->
+            val markerIndex = text.indexOf("__INITIAL_STATE__")
+            if (markerIndex < 0) return@forEach
+            val stateStart = text.indexOf('{', markerIndex)
+            if (stateStart < 0) return@forEach
+            noteIdPattern.findAll(text, stateStart).take(MAX_TARGET_OCCURRENCES).forEach { match ->
+                enclosingObjectStarts(text, stateStart, match.range.first)
+                    .asReversed()
+                    .take(MAX_ENCLOSING_OBJECTS)
+                    .forEach { objectStart ->
+                        val payload = extractBalancedObject(text, objectStart)
+                        if (payload.isBlank() || payload.length > MAX_NOTE_FRAGMENT_CHARS) return@forEach
+                        val root = runCatching { JSONObject(replaceUndefined(payload)) }.getOrNull()
+                            ?: return@forEach
+                        val direct = unwrap(root)
+                        if (noteId(direct) == targetNoteId) {
+                            return TargetNoteMatch(direct, "page_note_fragment")
+                        }
+                        findTargetNoteDeep(root, targetNoteId)?.let {
+                            return TargetNoteMatch(it, "page_note_fragment")
+                        }
+                    }
             }
         }
         return null
@@ -532,8 +574,34 @@ internal object XiaohongshuMediaParser {
         return result.toString()
     }
 
+    private fun enclosingObjectStarts(text: String, start: Int, endExclusive: Int): List<Int> {
+        val stack = ArrayDeque<Int>()
+        var quote: Char? = null
+        var escaped = false
+        for (index in start until endExclusive.coerceAtMost(text.length)) {
+            val character = text[index]
+            if (quote != null) {
+                when {
+                    escaped -> escaped = false
+                    character == '\\' -> escaped = true
+                    character == quote -> quote = null
+                }
+                continue
+            }
+            when (character) {
+                '\'', '"' -> quote = character
+                '{' -> stack.addLast(index)
+                '}' -> if (stack.isNotEmpty()) stack.removeLast()
+            }
+        }
+        return stack.toList()
+    }
+
     private const val MAX_SCAN_NODES = 50_000
     private const val MAX_SCAN_DEPTH = 12
+    private const val MAX_TARGET_OCCURRENCES = 8
+    private const val MAX_ENCLOSING_OBJECTS = 24
+    private const val MAX_NOTE_FRAGMENT_CHARS = 2_000_000
 
     private fun isJavaScriptNameCharacter(value: Char): Boolean = value.isLetterOrDigit() || value in "_$"
 

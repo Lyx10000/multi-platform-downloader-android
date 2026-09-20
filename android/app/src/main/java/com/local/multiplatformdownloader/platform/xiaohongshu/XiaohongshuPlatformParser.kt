@@ -30,6 +30,7 @@ import com.local.multiplatformdownloader.platform.zhihu.ZhihuSourceResolver
 
 import org.json.JSONObject
 import java.io.IOException
+import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
@@ -94,8 +95,8 @@ internal class XiaohongshuPlatformParser @Inject constructor(
                 throw PlatformParseException("LOGIN_REQUIRED", "请返回首页点击小红书登录状态")
             }
             state = state ?: XiaohongshuMediaParser.extractInitialState(pageBody)
-                ?: throw PlatformParseException("DETAIL_EMPTY", "页面没有返回小红书笔记状态")
-            val match = XiaohongshuMediaParser.findTargetNoteWithStrategy(state, noteId)
+            val match = state?.let { XiaohongshuMediaParser.findTargetNoteWithStrategy(it, noteId) }
+                ?: XiaohongshuMediaParser.findTargetNoteInPage(pageBody, noteId)
                 ?: throw PlatformParseException("DETAIL_EMPTY", "页面状态中没有匹配目标笔记")
             val note = match.note
             val normalized = XiaohongshuMediaParser.normalizeNote(note, noteId, canonicalUrl)
@@ -149,19 +150,63 @@ internal class XiaohongshuPlatformParser @Inject constructor(
     }
 
     private fun requestPage(url: String, cookieHeader: String): ParserHttpResponse {
-        val response = httpClient.get(
-            url,
-            headers = mapOf(
-                "User-Agent" to XiaohongshuMediaParser.USER_AGENT,
-                "Referer" to XiaohongshuMediaParser.HOME_URL,
-                "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                "Accept-Language" to "zh-CN,zh;q=0.9",
-            ),
-            cookieHeader = cookieHeader,
-            timeoutSeconds = 25,
-        )
-        if (response.statusCode !in 200..299) throw ParserHttpStatusException(response.statusCode)
-        return response
+        var currentUrl = securePageUrl(url)
+        val redirects = mutableListOf<String>()
+        repeat(MAX_PAGE_REDIRECTS + 1) { hop ->
+            val response = httpClient.getWithoutRedirects(
+                currentUrl,
+                headers = mapOf(
+                    "User-Agent" to XiaohongshuMediaParser.USER_AGENT,
+                    "Referer" to XiaohongshuMediaParser.HOME_URL,
+                    "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language" to "zh-CN,zh;q=0.9",
+                ),
+                cookieHeader = cookieHeader,
+                timeoutSeconds = 25,
+            )
+            if (response.statusCode !in REDIRECT_STATUS_CODES) {
+                if (response.statusCode !in 200..299) throw ParserHttpStatusException(response.statusCode)
+                return response.copy(finalUrl = currentUrl, redirectUrls = redirects.toList())
+            }
+            if (hop == MAX_PAGE_REDIRECTS) {
+                throw PlatformParseException("TOO_MANY_REDIRECTS", "小红书页面重定向次数过多")
+            }
+            val location = response.headers.entries.firstOrNull {
+                it.key.equals("Location", ignoreCase = true)
+            }?.value.orEmpty()
+            if (location.isBlank()) throw ParserHttpStatusException(response.statusCode)
+            redirects += currentUrl
+            currentUrl = securePageUrl(URI(currentUrl).resolve(location).toString())
+        }
+        throw PlatformParseException("TOO_MANY_REDIRECTS", "小红书页面重定向次数过多")
+    }
+
+    /**
+     * XHS occasionally emits an http redirect even when the shared link starts on https.
+     * Android correctly blocks that cleartext hop, so upgrade only verified XHS hosts and
+     * reject every external redirect before cookies can be attached to it.
+     */
+    private fun securePageUrl(rawUrl: String): String {
+        val uri = runCatching { URI(rawUrl) }.getOrElse {
+            throw PlatformParseException("URL_RESOLVE_FAILED", "小红书返回了无效跳转地址")
+        }
+        val host = uri.host.orEmpty().lowercase()
+        if (!SourcePlatform.XIAOHONGSHU.matchesHost(host)) {
+            throw PlatformParseException("UNSAFE_REDIRECT", "小红书页面跳转到了非受信任域名")
+        }
+        return when (uri.scheme.orEmpty().lowercase()) {
+            "https" -> uri.toString()
+            "http" -> URI(
+                "https",
+                uri.userInfo,
+                host,
+                if (uri.port == 80) -1 else uri.port,
+                uri.path,
+                uri.query,
+                uri.fragment,
+            ).toString()
+            else -> throw PlatformParseException("UNSAFE_REDIRECT", "小红书页面返回了不安全的跳转协议")
+        }
     }
 
     private fun fetchPublicAccountId(
@@ -207,6 +252,7 @@ internal class XiaohongshuPlatformParser @Inject constructor(
 
     companion object {
         private val UNAVAILABLE = Regex("该笔记已被删除|笔记不存在|暂时无法浏览|无法浏览|无法查看|违规|私密")
+        private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
+        private const val MAX_PAGE_REDIRECTS = 8
     }
 }
-

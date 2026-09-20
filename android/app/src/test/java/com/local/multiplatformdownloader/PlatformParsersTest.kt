@@ -95,6 +95,11 @@ class PlatformParsersTest {
             responses = ArrayDeque(
                 listOf(
                     response(
+                        statusCode = 302,
+                        finalUrl = "https://xhslink.cn/example",
+                        headers = mapOf("Location" to "http://www.xiaohongshu.com/explore/$noteId"),
+                    ),
+                    response(
                         finalUrl = "https://www.xiaohongshu.com/explore/$noteId",
                         body = page,
                     ),
@@ -110,6 +115,7 @@ class PlatformParsersTest {
         assertEquals("标题", result.description)
         assertEquals(12_000_000L, result.variants.single().size)
         assertEquals("cdn", result.variants.single().sizeSource)
+        assertEquals("https://www.xiaohongshu.com/explore/$noteId", http.requests[1].url)
     }
 
     @Test
@@ -119,6 +125,11 @@ class PlatformParsersTest {
         val http = FakeParserHttpClient(
             responses = ArrayDeque(
                 listOf(
+                    response(
+                        statusCode = 302,
+                        finalUrl = "https://xhslink.cn/example",
+                        headers = mapOf("Location" to targetUrl),
+                    ),
                     response(
                         finalUrl = targetUrl,
                         body = "<script>window.__INITIAL_STATE__={\"note\":{\"noteDetailMap\":{}}};</script>",
@@ -335,6 +346,16 @@ class PlatformParsersTest {
     ) : ParserHttpClient {
         val requests = mutableListOf<CapturedRequest>()
 
+        override fun getWithoutRedirects(
+            url: String,
+            headers: Map<String, String>,
+            cookieHeader: String,
+            timeoutSeconds: Long,
+        ): ParserHttpResponse {
+            requests += CapturedRequest(url, cookieHeader)
+            return responses.removeFirst()
+        }
+
         override fun get(
             url: String,
             headers: Map<String, String>,
@@ -357,6 +378,7 @@ class PlatformParsersTest {
             statusCode: Int = 200,
             finalUrl: String = "https://www.douyin.com/",
             body: String = "",
-        ) = ParserHttpResponse(statusCode, finalUrl, emptyList(), body, emptyMap())
+            headers: Map<String, String> = emptyMap(),
+        ) = ParserHttpResponse(statusCode, finalUrl, emptyList(), body, headers)
     }
 }
